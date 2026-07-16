@@ -5,6 +5,7 @@ const PORT = 3001;
 const accountsData = new Map();
 const RETENTION_WINDOW_MS = 24 * 60 * 60 * 1000;
 const CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
+const OFFLINE_THRESHOLD_MS = 30 * 1000; // 30 seconds
 
 function updateAccountData(data) {
   const {
@@ -63,6 +64,18 @@ function updateAccountData(data) {
   console.log(`[UPDATE] ${accountName} - Level: ${snapshot.level}, Online: ${snapshot.isOnline}`);
 }
 
+function checkOfflineAccounts() {
+  const now = Date.now();
+  const threshold = now - OFFLINE_THRESHOLD_MS;
+  
+  for (const [accountName, account] of accountsData.entries()) {
+    if (account.current.lastUpdate < threshold && account.current.isOnline) {
+      account.current.isOnline = false;
+      console.log(`[OFFLINE] ${accountName} - No update for 30 seconds`);
+    }
+  }
+}
+
 function cleanupOldData() {
   const cutoffTime = Date.now() - RETENTION_WINDOW_MS;
   let totalRemoved = 0;
@@ -97,7 +110,6 @@ function getAccountHistory(accountName, hours = 24) {
 app.use(express.json());
 
 app.use((req, res, next) => {
-  res.header('Access-Control-Allow-Origin', '*');
   res.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.header('Access-Control-Allow-Headers', 'Content-Type');
   
@@ -126,6 +138,8 @@ app.post('/update', (req, res) => {
 
 app.get('/accounts', (req, res) => {
   try {
+    checkOfflineAccounts();
+    
     const accounts = [];
     
     for (const [accountName, account] of accountsData.entries()) {
@@ -146,6 +160,8 @@ app.get('/accounts', (req, res) => {
 
 app.get('/accounts/:accountName', (req, res) => {
   try {
+    checkOfflineAccounts();
+    
     const { accountName } = req.params;
     const account = accountsData.get(accountName);
     
@@ -218,10 +234,12 @@ app.get('/stats', (req, res) => {
 });
 
 const cleanupInterval = setInterval(cleanupOldData, CLEANUP_INTERVAL_MS);
+const offlineCheckInterval = setInterval(checkOfflineAccounts, 5000); // Check every 5 seconds
 
 process.on('SIGTERM', () => {
   console.log('[SHUTDOWN] SIGTERM received, cleaning up...');
   clearInterval(cleanupInterval);
+  clearInterval(offlineCheckInterval);
   server.close(() => {
     console.log('[SHUTDOWN] Server closed');
     process.exit(0);
@@ -231,6 +249,7 @@ process.on('SIGTERM', () => {
 process.on('SIGINT', () => {
   console.log('[SHUTDOWN] SIGINT received, cleaning up...');
   clearInterval(cleanupInterval);
+  clearInterval(offlineCheckInterval);
   server.close(() => {
     console.log('[SHUTDOWN] Server closed');
     process.exit(0);
@@ -245,6 +264,7 @@ const server = app.listen(PORT, () => {
   console.log(`Health check: http://localhost:${PORT}/health`);
   console.log(`Data retention: 24 hours`);
   console.log(`Cleanup interval: ${CLEANUP_INTERVAL_MS / 1000 / 60} minutes`);
+  console.log(`Offline threshold: ${OFFLINE_THRESHOLD_MS / 1000} seconds`);
   console.log('='.repeat(60));
 });
 
