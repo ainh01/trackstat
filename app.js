@@ -20,6 +20,7 @@ const cookieAccounts = new Map();
 
 // Gem threshold configuration
 let gemThreshold = 1000;
+const DEFAULT_GEM_THRESHOLD = 1000;
 
 // Account record schema:
 // {
@@ -720,6 +721,99 @@ app.get('/cookie-stats', (req, res) => {
   }
 });
 
+/**
+ * POST /reset
+ * Complete system reset - clears all in-memory state
+ * 
+ * This endpoint performs a full reset of the TrackStat server, equivalent to a fresh restart.
+ * All tracked account data, cookie account credentials, and configuration will be lost.
+ * 
+ * What gets cleared:
+ * - accountsData: All tracked account statistics and history
+ * - cookieAccounts: All managed account credentials (username/password/cookie)
+ * - gemThreshold: Reset to default value (1000)
+ * 
+ * Response format:
+ * {
+ *   success: true,
+ *   cleared: {
+ *     trackStatAccounts: number,      // Number of tracked accounts cleared
+ *     cookieAccounts: {
+ *       total: number,                // Total cookie accounts cleared
+ *       byState: {
+ *         new: number,
+ *         doing: number,
+ *         done: number
+ *       }
+ *     }
+ *   },
+ *   gemThreshold: {
+ *     previous: number,
+ *     reset: number
+ *   },
+ *   timestamp: number                 // Unix timestamp of reset operation
+ * }
+ */
+app.post('/reset', (req, res) => {
+  try {
+    // Capture statistics before clearing
+    const trackStatAccountsCount = accountsData.size;
+    
+    const cookieAccountsStats = {
+      total: cookieAccounts.size,
+      byState: {
+        new: 0,
+        doing: 0,
+        done: 0
+      }
+    };
+    
+    for (const account of cookieAccounts.values()) {
+      cookieAccountsStats.byState[account.state]++;
+    }
+    
+    const previousThreshold = gemThreshold;
+    
+    // Perform the reset
+    accountsData.clear();
+    cookieAccounts.clear();
+    gemThreshold = DEFAULT_GEM_THRESHOLD;
+    
+    const timestamp = Date.now();
+    
+    // Log the reset operation for audit purposes
+    console.log('='.repeat(60));
+    console.log(`[RESET] System reset performed at ${new Date(timestamp).toISOString()}`);
+    console.log(`[RESET] Cleared ${trackStatAccountsCount} TrackStat accounts`);
+    console.log(`[RESET] Cleared ${cookieAccountsStats.total} cookie accounts:`);
+    console.log(`[RESET]   - new: ${cookieAccountsStats.byState.new}`);
+    console.log(`[RESET]   - doing: ${cookieAccountsStats.byState.doing}`);
+    console.log(`[RESET]   - done: ${cookieAccountsStats.byState.done}`);
+    console.log(`[RESET] Gem threshold reset from ${previousThreshold} to ${gemThreshold}`);
+    console.log(`[RESET] All in-memory state cleared - system is now fresh`);
+    console.log('='.repeat(60));
+    
+    res.json({
+      success: true,
+      cleared: {
+        trackStatAccounts: trackStatAccountsCount,
+        cookieAccounts: cookieAccountsStats
+      },
+      gemThreshold: {
+        previous: previousThreshold,
+        reset: gemThreshold
+      },
+      timestamp
+    });
+  } catch (error) {
+    console.error('[ERROR] System reset failed:', error);
+    res.status(500).json({ 
+      success: false, 
+      error: error.message 
+    });
+  }
+});
+
 // ============================================================================
 // CLEANUP INTERVALS AND SHUTDOWN HANDLERS
 // ============================================================================
@@ -778,6 +872,8 @@ const server = app.listen(PORT, () => {
   console.log('  DELETE /accounts/batch');
   console.log('  POST   /runner/sync');
   console.log('  GET    /cookie-stats');
+  console.log('System Management:');
+  console.log('  POST   /reset');
   console.log('='.repeat(60));
 });
 
